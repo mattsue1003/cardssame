@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>長輩圖卡配對遊戲 - 拉霸機強化版</title>
+    <!-- 載入 Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 載入 jsPDF (用於產生 PDF) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <!-- 載入 html2canvas (用於將 HTML 轉為圖片) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+    
+    <style>
+        /* 隱藏預設的檔案上傳 input */
+        .hidden-input { display: none; }
+
+        /* --- PDF 列印樣式 (不可見於畫面) --- */
+        #card-print-area {
+            position: absolute;
+            left: -9999px; 
+            top: 0;
+            background-color: #fff;
+        }
+        .pdf-page {
+            width: 210mm; /* A4 寬度 */
+            height: 297mm; /* A4 高度 */
+            padding: 10mm;
+            box-sizing: border-box;
+            display: grid;
+            grid-template-columns: repeat(3, 1fr); /* 3 欄 */
+            grid-template-rows: repeat(3, 1fr);    /* 3 列 (共9張) */
+            gap: 5mm; 
+            page-break-after: always;
+            justify-items: center;
+            align-items: center;
+            background-color: #fff;
+        }
+        .pdf-card {
+            width: 62mm; /* 類似撲克牌寬度 */
+            height: 88mm; /* 類似撲克牌高度 */
+            border: 1.5mm solid #374151; /* 較粗的外框，方便剪裁 */
+            border-radius: 12px;
+            padding: 5mm;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            box-sizing: border-box;
+            background-color: #fff;
+            overflow: hidden;
+            box-shadow: 2px 2px 0px rgba(0,0,0,0.1);
+        }
+        .pdf-card img {
+            max-width: 100%;
+            max-height: 100%;
+            object-fit: contain;
+            border-radius: 8px;
+        }
+
+        /* --- 拉霸機動畫 --- */
+        .slot-container {
+            perspective: 1000px;
+        }
+        .slot-box {
+            background: linear-gradient(145deg, #ffffff, #e6e6e6);
+            box-shadow: inset 0px 5px 10px rgba(0,0,0,0.1), 0px 5px 15px rgba(0,0,0,0.2);
+        }
+        .slot-rolling img {
+            animation: slot-scroll 0.1s infinite linear;
+            filter: blur(2px);
+            opacity: 0.8;
+        }
+        @keyframes slot-scroll {
+            0% { transform: translateY(-30%); }
+            100% { transform: translateY(30%); }
+        }
+        .slot-land img {
+            animation: slot-bounce 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
+            filter: blur(0px);
+        }
+        @keyframes slot-bounce {
+            0% { transform: scale(0.8) translateY(-20px); opacity: 0; }
+            100% { transform: scale(1) translateY(0); opacity: 1; }
+        }
+    </style>
+</head>
+<body class="bg-amber-50 font-sans min-h-screen p-4 md:p-8 flex items-center justify-center">
+
+    <div class="max-w-4xl w-full mx-auto bg-white rounded-3xl shadow-2xl p-6 md:p-10 border-4 border-amber-200">
+        
+        <h1 class="text-3xl md:text-4xl font-extrabold text-center text-amber-800 mb-2">🎰 歡樂圖卡配對拉霸機</h1>
+        <p class="text-center text-amber-600 mb-8 font-medium">動動眼、動動手，看誰反應最快！</p>
+
+        <!-- 訊息提示框 -->
+        <div id="alert-message" class="hidden px-4 py-3 rounded-lg relative mb-4 font-bold text-center transition-all" role="alert">
+            <span id="alert-text"></span>
+        </div>
+
+        <!-- ================= 步驟 1: 上傳圖片 ================= -->
+        <section id="upload-section">
+            <div class="bg-amber-100 rounded-2xl p-6 mb-8">
+                <div class="flex justify-between items-center mb-4">
+                    <h2 class="text-2xl font-bold text-amber-900">1. 上傳遊戲圖案</h2>
+                    <span class="bg-amber-800 text-white px-3 py-1 rounded-full text-sm font-bold shadow" id="image-counter">已上傳: 0 / 20</span>
+                </div>
+                <p class="text-amber-800 mb-4 font-medium">
+                    請上傳您想用來做卡片的圖片（最多 20 張）。<br>
+                    <span class="text-red-600">💡 系統會自動為每一張圖片產生「兩張」一模一樣的卡片供長輩配對。</span>
+                </p>
+
+                <!-- 批次上傳按鈕 -->
+                <label class="block w-full border-4 border-dashed border-amber-400 bg-white rounded-xl p-8 text-center cursor-pointer hover:bg-amber-50 transition-colors shadow-inner mb-6">
+                    <svg class="w-16 h-16 text-amber-500 mx-auto mb-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"></path></svg>
+                    <span class="text-xl font-bold text-amber-700">點擊這裡批次選擇圖片</span>
+                    <span class="block text-amber-500 mt-2">支援 JPG, PNG 等格式</span>
+                    <input type="file" multiple accept="image/*" class="hidden-input" id="file-upload" onchange="handleBatchUpload(event)">
+                </label>
+
+                <!-- 圖片預覽區 -->
+                <div id="preview-container" class="hidden">
+                    <div class="flex justify-between items-center mb-2">
+                        <h3 class="font-bold text-amber-900">已選擇的圖案預覽：</h3>
+                        <button onclick="clearImages()" class="text-red-500 hover:text-red-700 font-bold text-sm bg-red-100 px-3 py-1 rounded">清除全部</button>
+                    </div>
+                    <div class="grid grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-3 p-4 bg-white rounded-xl shadow-inner min-h-[100px]" id="upload-grid">
+                        <!-- 預覽圖將動態產生於此 -->
+                    </div>
+                </div>
+            </div>
+
+            <button id="generate-btn" onclick="generateGame()" class="w-full bg-gradient-to-r from-amber-500 to-orange-500 text-white font-extrabold text-xl py-4 px-6 rounded-xl shadow-lg hover:from-amber-600 hover:to-orange-600 transform hover:scale-[1.02] transition-all disabled:opacity-50 disabled:cursor-not-allowed" disabled>
+                🚀 產生卡片並開始遊戲！
+            </button>
+        </section>
+
+
+        <!-- ================= 步驟 2: 遊玩 & 下載 ================= -->
+        <section id="play-section" class="hidden">
+            
+            <!-- 下載區 (移到上方方便先列印) -->
+            <div class="bg-blue-50 border-2 border-blue-200 rounded-2xl p-6 mb-8 flex flex-col md:flex-row items-center justify-between gap-4">
+                <div class="text-center md:text-left">
+                    <h3 class="text-xl font-bold text-blue-900 mb-1">🖨️ 遊戲準備：列印卡片</h3>
+                    <p class="text-blue-700 text-sm">請先下載 PDF 並將卡片印出剪開，散佈在桌面上。</p>
+                </div>
+                <button onclick="downloadPDF()" id="download-btn" class="bg-blue-600 text-white font-bold py-3 px-8 rounded-xl shadow-md hover:bg-blue-700 transition duration-300 flex-shrink-0 flex items-center gap-2">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
+                    下載 PDF 遊戲卡
+                </button>
+            </div>
+
+            <!-- 拉霸機區 -->
+            <div class="bg-gradient-to-b from-gray-800 to-gray-900 rounded-3xl p-8 mb-8 shadow-2xl relative border-8 border-gray-700">
+                <!-- 裝飾燈泡 -->
+                <div class="absolute top-0 left-0 w-full h-full flex justify-around items-start pt-2 pointer-events-none">
+                    <div class="w-4 h-4 bg-yellow-400 rounded-full animate-pulse"></div>
+                    <div class="w-4 h-4 bg-red-400 rounded-full animate-pulse delay-75"></div>
+                    <div class="w-4 h-4 bg-blue-400 rounded-full animate-pulse delay-150"></div>
+                    <div class="w-4 h-4 bg-green-400 rounded-full animate-pulse delay-300"></div>
+                </div>
+
+                <h2 class="text-3xl font-extrabold text-yellow-400 mb-6 text-center tracking-widest" style="text-shadow: 0 0 10px rgba(250, 204, 21, 0.5);">幸運拉霸機</h2>
+                
+                <div id="slot-machine" class="slot-container flex justify-center items-center gap-4 md:gap-8 mb-8 min-h-[160px]">
+                    <!-- 拉霸機的框格會由 JS 動態產生 (1個或2個) -->
+                    <div class="text-white text-xl opacity-50">準備好後，按下啟動按鈕！</div>
+                </div>
+
+                <button id="roll-btn" onclick="pullLever()" class="w-full bg-gradient-to-b from-red-500 to-red-700 border-b-8 border-red-900 text-white font-extrabold text-2xl py-4 px-6 rounded-2xl shadow-[0_0_20px_rgba(239,68,68,0.5)] active:border-b-0 active:translate-y-2 transition-all">
+                    🎰 啟動拉霸機！
+                </button>
+            </div>
+
+            <!-- 遊戲規則 -->
+            <div class="mt-8 border-2 border-amber-200 rounded-2xl p-6 bg-white shadow-sm">
+                <h3 class="text-xl font-bold text-amber-800 mb-4 flex items-center gap-2">
+                    <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+                    玩法說明
+                </h3>
+                <ol class="list-decimal list-inside text-gray-700 space-y-3 text-base md:text-lg font-medium">
+                    <li>將下載列印的卡片全部面朝上，散佈在桌面上。</li>
+                    <li>主持人點擊上方紅色的 <strong>「啟動拉霸機！」</strong> 按鈕。</li>
+                    <li>拉霸機會隨機抽出 <strong>1 張 或 2 張</strong> 圖案。</li>
+                    <li><span class="text-red-600 font-bold">長輩們要眼明手快，在桌面上找出與拉霸機「完全相同」的圖案卡片並拍打搶奪！</span></li>
+                    <li>如果是抽出 2 張不同圖案，長輩可以同時用兩手各搶一張。</li>
+                    <li>成功搶到的卡片即為得分，最後計算獲得最多卡片的人獲勝！</li>
+                </ol>
+            </div>
+
+            <!-- 回到設定 -->
+            <div class="text-center mt-6">
+                 <button onclick="location.reload()" class="text-amber-600 hover:text-amber-800 font-bold underline">重新設定新遊戲</button>
+            </div>
+        </section>
+    </div>
+
+    <!-- 用於產生 PDF 的隱藏容器 -->
+    <div id="card-print-area"></div>
+
+    <script>
+        // --- 全域變數 ---
+        const { jsPDF } = window.jspdf;
+        let uploadedImages = []; // 儲存 Base64 圖片，最多 20 張
+        let isRolling = false;   // 拉霸機狀態
+
+        // --- 圖片上傳邏輯 ---
+        function handleBatchUpload(event) {
+            const files = Array.from(event.target.files);
+            if (files.length === 0) return;
+
+            // 檢查檔案類型並過濾
+            const validFiles = files.filter(file => file.type.startsWith('image/'));
+            
+            if (validFiles.length !== files.length) {
+                showAlert('部分檔案不是圖片格式，已被略過。', 'warning');
+            }
+
+            // 計算還能上傳幾張 (上限 20)
+            const remainingSlots = 20 - uploadedImages.length;
+            if (remainingSlots <= 0) {
+                showAlert('最多只能上傳 20 張圖片喔！', 'error');
+                return;
+            }
+
+            const filesToProcess = validFiles.slice(0, remainingSlots);
+            let loadedCount = 0;
+
+            filesToProcess.forEach(file => {
+                const reader = new FileReader();
+                reader.onload = (e) => {
+                    uploadedImages.push(e.target.result);
+                    loadedCount++;
+                    if (loadedCount === filesToProcess.length) {
+                        updatePreviewUI();
+                    }
+                };
+                reader.readAsDataURL(file);
+            });
+
+            // 清空 input value，讓同一個檔案可以重複觸發 change 事件
+            event.target.value = '';
+        }
+
+        function clearImages() {
+            uploadedImages = [];
+            updatePreviewUI();
+            showAlert('已清除所有圖片。', 'success');
+        }
+
+        function updatePreviewUI() {
+            const grid = document.getElementById('upload-grid');
+            const container = document.getElementById('preview-container');
+            const counter = document.getElementById('image-counter');
+            const btn = document.getElementById('generate-btn');
+
+            grid.innerHTML = '';
+            
+            if (uploadedImages.length > 0) {
+                container.classList.remove('hidden');
+                uploadedImages.forEach((src, index) => {
+                    grid.innerHTML += `
+                        <div class="aspect-square bg-gray-100 border-2 border-gray-200 rounded-lg overflow-hidden relative group">
+                            <img src="${src}" class="w-full h-full object-contain p-2" alt="預覽圖">
+                            <button onclick="removeImage(${index})" class="absolute top-1 right-1 bg-red-500 text-white rounded-full w-6 h-6 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity" title="刪除">×</button>
+                        </div>
+                    `;
+                });
+            } else {
+                container.classList.add('hidden');
+            }
+
+            counter.textContent = `已上傳: ${uploadedImages.length} / 20`;
+            
+            // 至少需要 2 張圖片才能玩
+            if (uploadedImages.length >= 2) {
+                btn.disabled = false;
+                btn.textContent = `🚀 產生 ${uploadedImages.length * 2} 張卡片並開始遊戲！`;
+            } else {
+                btn.disabled = true;
+                btn.textContent = `請至少上傳 2 張圖片才好玩喔`;
+            }
+        }
+
+        function removeImage(index) {
+            uploadedImages.splice(index, 1);
+            updatePreviewUI();
+        }
+
+        // --- 遊戲邏輯與切換 ---
+        function generateGame() {
+            if (uploadedImages.length < 2) return;
+            
+            document.getElementById('upload-section').classList.add('hidden');
+            document.getElementById('play-section').classList.remove('hidden');
+            document.getElementById('alert-message').classList.add('hidden');
+            
+            // 滾動到頂部
+            window.scrollTo(0, 0);
+        }
+
+        // --- 拉霸機動畫邏輯 ---
+        function pullLever() {
+            if (isRolling) return;
+            isRolling = true;
+
+            const machine = document.getElementById('slot-machine');
+            const btn = document.getElementById('roll-btn');
+            
+            btn.classList.add('opacity-50', 'cursor-not-allowed');
+            btn.textContent = '🎰 運轉中...';
+
+            // 隨機決定抽出 1 張還是 2 張
+            // 為了好玩，設定抽出 1 張的機率 40%，2 張的機率 60%
+            const slotCount = Math.random() < 0.4 ? 1 : 2;
+            
+            // 準備框格 HTML
+            let slotsHTML = '';
+            for(let i=0; i<slotCount; i++) {
+                slotsHTML += `
+                    <div id="slot-${i}" class="slot-box w-32 h-32 md:w-40 md:h-40 rounded-2xl border-4 border-gray-400 flex items-center justify-center p-3 overflow-hidden bg-white">
+                        <img src="" class="w-full h-full object-contain hidden" alt="slot">
+                    </div>
+                `;
+            }
+            machine.innerHTML = slotsHTML;
+
+            // 動畫設定
+            const rollDuration = 2000; // 滾動總時間 2 秒
+            const intervalTime = 80;   // 圖片切換速度
+            const slotElements = [];
+            
+            for(let i=0; i<slotCount; i++) {
+                const el = document.getElementById(`slot-${i}`);
+                const img = el.querySelector('img');
+                img.classList.remove('hidden');
+                el.classList.add('slot-rolling');
+                slotElements.push({ container: el, image: img });
+            }
+
+            // 快速切換圖片的計時器
+            const rollInterval = setInterval(() => {
+                slotElements.forEach(slot => {
+                    const randomImg = uploadedImages[Math.floor(Math.random() * uploadedImages.length)];
+                    slot.image.src = randomImg;
+                });
+            }, intervalTime);
+
+            // 停止動畫並顯示最終結果
+            setTimeout(() => {
+                clearInterval(rollInterval);
+                
+                // 決定最終圖案 (如果是抽2張，盡量不重複)
+                let finalIndexes = [];
+                let idx1 = Math.floor(Math.random() * uploadedImages.length);
+                finalIndexes.push(idx1);
+                
+                if (slotCount === 2) {
+                    let idx2 = Math.floor(Math.random() * uploadedImages.length);
+                    // 嘗試避免重複，但如果上傳圖太少就不勉強
+                    if (uploadedImages.length > 1) {
+                        while(idx2 === idx1) {
+                            idx2 = Math.floor(Math.random() * uploadedImages.length);
+                        }
+                    }
+                    finalIndexes.push(idx2);
+                }
+
+                // 應用最終圖案並加上落地動畫
+                slotElements.forEach((slot, index) => {
+                    slot.container.classList.remove('slot-rolling');
+                    slot.container.classList.add('slot-land');
+                    slot.image.src = uploadedImages[finalIndexes[index]];
+                });
+
+                // 恢復按鈕
+                setTimeout(() => {
+                    btn.classList.remove('opacity-50', 'cursor-not-allowed');
+                    btn.textContent = '🎰 再次啟動！';
+                    isRolling = false;
+                }, 600); // 等待落地動畫結束
+
+            }, rollDuration);
+        }
+
+        // --- PDF 產生邏輯 ---
+        async function downloadPDF() {
+            const btn = document.getElementById('download-btn');
+            const originalText = btn.innerHTML;
+            
+            btn.disabled = true;
+            btn.innerHTML = '⏳ 正在拼裝卡片，請稍候...';
+            
+            try {
+                const doc = new jsPDF('p', 'mm', 'a4'); 
+                const cardContainer = document.getElementById('card-print-area');
+                
+                // 建立卡片陣列：每張圖片產出 2 張卡片
+                let printDeck = [];
+                uploadedImages.forEach(img => {
+                    printDeck.push(img); // 第一張
+                    printDeck.push(img); // 第二張
+                });
+
+                const cardsPerPage = 9; // 3x3 網格
+                const numPages = Math.ceil(printDeck.length / cardsPerPage);
+                
+                for (let p = 0; p < numPages; p++) {
+                    const pageSlice = printDeck.slice(p * cardsPerPage, (p + 1) * cardsPerPage);
+                    
+                    let pageHtml = `<div class="pdf-page">`;
+                    for (const imgSrc of pageSlice) {
+                        pageHtml += `
+                            <div class="pdf-card">
+                                <img src="${imgSrc}" alt="卡片圖案">
+                            </div>
+                        `;
+                    }
+                    // 填補空白卡片以維持版面
+                    for(let empty=0; empty < (cardsPerPage - pageSlice.length); empty++){
+                         pageHtml += `<div class="pdf-card" style="border:1.5mm dashed #ccc;"><div style="color:#ccc; font-weight:bold;">空白</div></div>`;
+                    }
+                    pageHtml += `</div>`;
+                    
+                    cardContainer.innerHTML = pageHtml;
+                    const pageElement = cardContainer.querySelector('.pdf-page');
+
+                    // 轉為圖片 (高解析度)
+                    const canvas = await html2canvas(pageElement, {
+                        scale: 3, 
+                        useCORS: true,
+                        logging: false
+                    });
+                    
+                    const imgData = canvas.toDataURL('image/jpeg', 0.95);
+
+                    if (p > 0) doc.addPage();
+                    doc.addImage(imgData, 'JPEG', 0, 0, 210, 297);
+                }
+
+                // 下載機制
+                const pdfBlob = doc.output('blob');
+                const blobUrl = URL.createObjectURL(pdfBlob);
+                const link = document.createElement('a');
+                link.href = blobUrl;
+                link.download = '長輩拉霸機_配對圖卡.pdf';
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+                URL.revokeObjectURL(blobUrl);
+
+                showAlert('PDF 下載成功！請列印後開始遊戲。', 'success');
+
+            } catch (err) {
+                console.error("PDF 產生失敗:", err);
+                showAlert('產生 PDF 時發生錯誤，請重試。', 'error');
+            } finally {
+                btn.disabled = false;
+                btn.innerHTML = originalText;
+                document.getElementById('card-print-area').innerHTML = '';
+            }
+        }
+
+        // --- 訊息提示工具 ---
+        function showAlert(message, type = 'info') {
+            const alertBox = document.getElementById('alert-message');
+            const alertText = document.getElementById('alert-text');
+            
+            alertBox.className = 'px-4 py-3 rounded-xl relative mb-4 font-bold text-center transition-all';
+            
+            if (type === 'error') {
+                alertBox.classList.add('bg-red-100', 'text-red-700', 'border-2', 'border-red-400');
+            } else if (type === 'success') {
+                alertBox.classList.add('bg-green-100', 'text-green-800', 'border-2', 'border-green-400');
+            } else {
+                alertBox.classList.add('bg-amber-100', 'text-amber-800', 'border-2', 'border-amber-400');
+            }
+
+            alertText.textContent = message;
+            alertBox.classList.remove('hidden');
+
+            // 3秒後自動消失
+            setTimeout(() => {
+                alertBox.classList.add('hidden');
+            }, 3000);
+        }
+    </script>
+</body>
+</html>
